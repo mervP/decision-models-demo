@@ -45,7 +45,8 @@ def test_stage2_renders_architecture_slides_and_tapes(tmp_path):
     tape_text = tape_path.read_text(encoding="utf-8")
     assert "Set Width 1056" in tape_text
     assert "Set Height 1080" in tape_text
-    assert "ollama run nemotron-3.5-decision" in tape_text
+    assert 'Type `ollama run nemotron-3.5-decision "Since 09:12 every checkout returns 500." --ask "Is this ticket urgent?"`' in tape_text
+    assert '\\"' not in tape_text
 
 
 def test_synthesize_elevenlabs_writes_mp3_bytes(tmp_path):

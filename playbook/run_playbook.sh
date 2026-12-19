@@ -44,6 +44,11 @@ if ! curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
   exit 1
 fi
 
+echo "==> [Warmup] Preloading nemotron-3.5-decision into Ollama memory..."
+curl -fsS http://127.0.0.1:11434/v1/systemone \
+  -H "Content-Type: application/json" \
+  -d '{"model":"nemotron-3.5-decision","state":"warmup","questions":{"ok":{"type":"noul","instructions":"Is this warmup?"}}}' >/dev/null 2>&1 || true
+
 echo "==> [Stage 1] Generating narration script, architecture outline & TTS payloads..."
 python3 playbook/stage1_generate_pack.py
 

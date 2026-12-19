@@ -39,7 +39,7 @@
 
 ## 06 // LATENCY & CI TESTS — Throughput Benchmark & Automated Pytest Verification `[SHORTS/REELS]`
 - **Scene ID:** `scene_06` | **Est. Window:** `2:11–2:31` (~20.2s, 49 words)
-- **Terminal Commands:** `clear && python3 demo.py --scenario speed && pytest -v -m 'not live'`
+- **Terminal Commands:** `clear && python3 demo.py --scenario speed && python3 -m pytest -v -m 'not live'`
 
 > Let's benchmark local Nemotron 3.5 Decision directly against a generative LLM forced to emit JSON, and then run our automated pytest suite. With zero decode steps, there is no token-by-token latency tail and no malformed markdown fences to strip—and unit-testing your routing thresholds keeps policy changes deterministic in CI.
 

@@ -236,6 +236,20 @@ def probe_duration(media_path: Path) -> float:
     return float(res.stdout.strip())
 
 
+def _format_vhs_type(cmd: str) -> str:
+    """Format a VHS Type instruction without invalid backslash-escaped quotes."""
+    if '"' not in cmd:
+        return f'Type "{cmd}"'
+    if "`" not in cmd:
+        return f"Type `{cmd}`"
+    if "'" not in cmd:
+        return f"Type '{cmd}'"
+    parts = cmd.split("`")
+    return "\n".join(
+        part for i, seg in enumerate(parts) for part in ([f"Type `{seg}`"] if seg else []) + (['Type "`"'] if i < len(parts) - 1 else [])
+    )
+
+
 def write_vhs_tape(scene: dict[str, Any], out_tape: Path, out_mp4: Path, target_duration_sec: float) -> Path:
     """Write a Charmbracelet VHS .tape file sized to 1056x1080 matching the scene's audio window."""
     out_tape.parent.mkdir(parents=True, exist_ok=True)
@@ -263,10 +277,9 @@ def write_vhs_tape(scene: dict[str, Any], out_tape: Path, out_mp4: Path, target_
     ]
 
     for cmd in scene["terminal_commands"]:
-        escaped = cmd.replace('"', '\\"')
-        lines.append(f'Type "{escaped}"')
+        lines.append(_format_vhs_type(cmd))
         lines.append("Enter")
-        lines.append("Sleep 2.5s")
+        lines.append("Sleep 3s")
 
     # Add generous pad sleep; ffmpeg tpad will also lock exact audio sync cleanly
     trailing_sleep = max(3, int(round(target_duration_sec * 0.55)))

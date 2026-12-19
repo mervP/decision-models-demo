@@ -209,7 +209,7 @@
       "terminal_commands": [
         "clear",
         "python3 demo.py --scenario speed",
-        "pytest -v -m 'not live'"
+        "python3 -m pytest -v -m 'not live'"
       ],
       "voiceover": "Let's benchmark local Nemotron 3.5 Decision directly against a generative LLM forced to emit JSON, and then run our automated pytest suite. With zero decode steps, there is no token-by-token latency tail and no malformed markdown fences to strip—and unit-testing your routing thresholds keeps policy changes deterministic in CI."
     },
