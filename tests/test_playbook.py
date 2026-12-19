@@ -82,3 +82,30 @@ def test_build_shorts_filter_complex_dimensions():
     assert "pad=1080:900:" in fc
     assert "scale=1080:1020:" in fc
     assert "stop_duration=1.25" in fc
+
+
+def test_build_concat_filter_complex():
+    fc = s2.build_concat_filter_complex(2)
+    assert "[0:v]fps=30,format=yuv420p,setpts=PTS-STARTPTS[v0];" in fc
+    assert "[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a0];" in fc
+    assert "[2:v]fps=30,format=yuv420p,setpts=PTS-STARTPTS[v1];" in fc
+    assert "[3:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a1];" in fc
+    assert "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]" in fc
+
+
+def test_concat_av_segments_invokes_ffmpeg_filter(tmp_path):
+    segs = [
+        (tmp_path / "v0.mp4", tmp_path / "a0.mp3"),
+        (tmp_path / "v1.mp4", tmp_path / "a1.mp3"),
+    ]
+    out_mp4 = tmp_path / "out" / "final.mp4"
+    with patch("stage2_render_video.subprocess.run") as mock_run:
+        res = s2.concat_av_segments(segs, out_mp4)
+    assert res == out_mp4
+    cmd = mock_run.call_args.args[0]
+    fc_idx = cmd.index("-filter_complex")
+    assert "concat=n=2:v=1:a=1[v][a]" in cmd[fc_idx + 1]
+    assert "-ar" in cmd and "44100" in cmd
+    assert "-ac" in cmd and "2" in cmd
+    assert "-f" not in cmd  # no concat demuxer
+

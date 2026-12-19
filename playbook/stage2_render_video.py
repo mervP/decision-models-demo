@@ -324,6 +324,10 @@ def composite_scene(term_mp4: Path, slide_png: Path, audio_mp3: Path, out_scene_
             "aac",
             "-b:a",
             "192k",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
             "-t",
             f"{duration_sec:.2f}",
             str(out_scene_mp4),
@@ -333,24 +337,45 @@ def composite_scene(term_mp4: Path, slide_png: Path, audio_mp3: Path, out_scene_
     return out_scene_mp4
 
 
-def concat_videos(video_paths: list[Path], out_mp4: Path) -> Path:
+def build_concat_filter_complex(num_segments: int) -> str:
+    """Build FFmpeg filter_complex to concatenate independent (video, audio) inputs cleanly."""
+    if num_segments <= 0:
+        raise ValueError("num_segments must be >= 1")
+    parts: list[str] = []
+    concat_inputs: list[str] = []
+    for i in range(num_segments):
+        v_idx = 2 * i
+        a_idx = 2 * i + 1
+        parts.append(f"[{v_idx}:v]fps=30,format=yuv420p,setpts=PTS-STARTPTS[v{i}];")
+        parts.append(
+            f"[{a_idx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+            f"asetpts=PTS-STARTPTS[a{i}];"
+        )
+        concat_inputs.append(f"[v{i}][a{i}]")
+    parts.append(f"{''.join(concat_inputs)}concat=n={num_segments}:v=1:a=1[v][a]")
+    return "".join(parts)
+
+
+def concat_av_segments(segments: list[tuple[Path, Path]], out_mp4: Path) -> Path:
+    """Concatenate (video_mp4, audio_mp3) segments via filter_complex to avoid AAC concat demuxer corruption."""
+    if not segments:
+        raise ValueError("segments must not be empty")
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    concat_file = out_mp4.with_suffix(".concat.txt")
-    concat_file.write_text("".join(f"file '{p.resolve()}'\n" for p in video_paths), encoding="utf-8")
-    subprocess.run(
+    cmd: list[str] = ["ffmpeg", "-y"]
+    for video_mp4, audio_mp3 in segments:
+        cmd.extend(["-i", str(video_mp4), "-i", str(audio_mp3)])
+    cmd.extend(
         [
-            "ffmpeg",
-            "-y",
-            "-fflags",
-            "+genpts",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(concat_file),
+            "-filter_complex",
+            build_concat_filter_complex(len(segments)),
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
             "-c:v",
-            "copy",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
             "-c:a",
             "aac",
             "-b:a",
@@ -359,11 +384,12 @@ def concat_videos(video_paths: list[Path], out_mp4: Path) -> Path:
             "44100",
             "-ac",
             "2",
+            "-movflags",
+            "+faststart",
             str(out_mp4),
-        ],
-        check=True,
+        ]
     )
-    concat_file.unlink(missing_ok=True)
+    subprocess.run(cmd, check=True)
     return out_mp4
 
 
@@ -380,7 +406,7 @@ def build_shorts_filter_complex(pad_sec: float) -> str:
 
 def export_vertical_shorts(scene_specs: list[tuple[Path, Path, Path, float]], out_mp4: Path) -> Path:
     """Create 1080x1920 vertical Reels/Shorts cut: Top Architecture Card + Bottom Live Terminal."""
-    shorts_parts: list[Path] = []
+    shorts_segments: list[tuple[Path, Path]] = []
     tmp_dir = out_mp4.parent / "_shorts_tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     for idx, (term_mp4, slide_png, audio_mp3, dur) in enumerate(scene_specs):
@@ -414,14 +440,18 @@ def export_vertical_shorts(scene_specs: list[tuple[Path, Path, Path, float]], ou
                 "aac",
                 "-b:a",
                 "192k",
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
                 "-t",
                 f"{dur:.2f}",
                 str(part_mp4),
             ],
             check=True,
         )
-        shorts_parts.append(part_mp4)
-    return concat_videos(shorts_parts, out_mp4)
+        shorts_segments.append((part_mp4, audio_mp3))
+    return concat_av_segments(shorts_segments, out_mp4)
 
 
 def main() -> int:
@@ -458,7 +488,7 @@ def main() -> int:
     term_dir = args.build_dir / "term"
     comp_dir = args.build_dir / "composited"
 
-    scene_videos: list[Path] = []
+    scene_segments: list[tuple[Path, Path]] = []
     shorts_specs: list[tuple[Path, Path, Path, float]] = []
 
     for scene in manifest["scenes"]:
@@ -502,7 +532,7 @@ def main() -> int:
         comp_mp4 = comp_dir / f"{sid}.mp4"
         if not (args.export_only and comp_mp4.exists()):
             composite_scene(term_mp4, slide_png, audio_mp3, comp_mp4, dur)
-        scene_videos.append(comp_mp4)
+        scene_segments.append((comp_mp4, audio_mp3))
         if scene.get("include_in_shorts"):
             shorts_specs.append((term_mp4, slide_png, audio_mp3, dur))
 
@@ -510,7 +540,7 @@ def main() -> int:
         print("Slides and .tape files generated (--slides-only).")
         return 0
 
-    yt_out = concat_videos(scene_videos, args.export_dir / "youtube_16x9.mp4")
+    yt_out = concat_av_segments(scene_segments, args.export_dir / "youtube_16x9.mp4")
     print(f"\nDONE! Exported 16:9 YouTube video: {yt_out}")
     if shorts_specs:
         reels_out = export_vertical_shorts(shorts_specs, args.export_dir / "shorts_reels_9x16.mp4")
