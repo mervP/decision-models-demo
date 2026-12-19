@@ -338,11 +338,44 @@ def concat_videos(video_paths: list[Path], out_mp4: Path) -> Path:
     concat_file = out_mp4.with_suffix(".concat.txt")
     concat_file.write_text("".join(f"file '{p.resolve()}'\n" for p in video_paths), encoding="utf-8")
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy", str(out_mp4)],
+        [
+            "ffmpeg",
+            "-y",
+            "-fflags",
+            "+genpts",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(concat_file),
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            str(out_mp4),
+        ],
         check=True,
     )
     concat_file.unlink(missing_ok=True)
     return out_mp4
+
+
+def build_shorts_filter_complex(pad_sec: float) -> str:
+    """Build FFmpeg filter_complex stacking 1080x900 top slide + 1080x1020 bottom terminal = 1080x1920."""
+    return (
+        "[1:v]scale=1080:900:force_original_aspect_ratio=decrease,"
+        "pad=1080:900:(ow-iw)/2:(oh-ih)/2:color=#0d1117,fps=30[top];"
+        f"[0:v]scale=1080:1020:force_original_aspect_ratio=increase,crop=1080:1020,"
+        f"tpad=stop_mode=clone:stop_duration={pad_sec:.2f},fps=30[bot];"
+        "[top][bot]vstack=inputs=2[v]"
+    )
 
 
 def export_vertical_shorts(scene_specs: list[tuple[Path, Path, Path, float]], out_mp4: Path) -> Path:
@@ -354,13 +387,7 @@ def export_vertical_shorts(scene_specs: list[tuple[Path, Path, Path, float]], ou
         part_mp4 = tmp_dir / f"short_{idx:02d}.mp4"
         term_dur = probe_duration(term_mp4)
         pad_sec = max(0.0, dur - term_dur + 0.15)
-        filter_complex = (
-            "[1:v]scale=1080:1350:force_original_aspect_ratio=decrease,"
-            "pad=1080:900:(ow-iw)/2:(oh-ih)/2:color=#0d1117,fps=30[top];"
-            f"[0:v]scale=1080:1020:force_original_aspect_ratio=increase,crop=1080:1020,"
-            f"tpad=stop_mode=clone:stop_duration={pad_sec:.2f},fps=30[bot];"
-            "[top][bot]vstack=inputs=2[v]"
-        )
+        filter_complex = build_shorts_filter_complex(pad_sec)
         subprocess.run(
             [
                 "ffmpeg",
@@ -405,6 +432,11 @@ def main() -> int:
     parser.add_argument("--tts", choices=["elevenlabs", "say", "silent"], default="elevenlabs")
     parser.add_argument("--force-tts", action="store_true", help="Re-generate audio even if cached MP3 exists.")
     parser.add_argument("--slides-only", action="store_true", help="Only render architecture slide PNGs and VHS tapes.")
+    parser.add_argument(
+        "--export-only",
+        action="store_true",
+        help="Reuse existing cached audio and VHS terminal MP4s and only run FFmpeg compositing/export.",
+    )
     args = parser.parse_args()
 
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
@@ -417,7 +449,7 @@ def main() -> int:
 
     api_key = os.environ.get("ELEVENLABS_API_KEY", "")
     voice_override = os.environ.get("ELEVENLABS_VOICE_ID")
-    if not args.slides_only and args.tts == "elevenlabs" and not api_key:
+    if not args.slides_only and not args.export_only and args.tts == "elevenlabs" and not api_key:
         raise RuntimeError("ELEVENLABS_API_KEY is not set. Export it or run with --tts say / --tts silent.")
 
     slides_dir = args.build_dir / "slides"
@@ -440,7 +472,7 @@ def main() -> int:
             continue
 
         audio_mp3 = audio_dir / f"{sid}.mp3"
-        if args.force_tts or not audio_mp3.exists():
+        if not args.export_only and (args.force_tts or not audio_mp3.exists()):
             if args.tts == "elevenlabs":
                 synthesize_elevenlabs(payloads[sid], audio_mp3, api_key=api_key, voice_override=voice_override)
             elif args.tts == "say":
@@ -450,18 +482,26 @@ def main() -> int:
                 synthesize_silent_mp3(est_dur, audio_mp3)
             print(f"[{sid}] Synthesized audio ({args.tts}) -> {audio_mp3}")
         else:
+            if not audio_mp3.exists():
+                raise RuntimeError(f"Missing cached audio {audio_mp3} for --export-only.")
             print(f"[{sid}] Using cached audio -> {audio_mp3}")
 
         dur = probe_duration(audio_mp3)
         term_mp4 = term_dir / f"{sid}.mp4"
-        tape_path = write_vhs_tape(scene, tapes_dir / f"{sid}.tape", term_mp4, dur)
+        if args.export_only:
+            if not term_mp4.exists():
+                raise RuntimeError(f"Missing cached terminal recording {term_mp4} for --export-only.")
+            print(f"[{sid}] Using cached terminal clip -> {term_mp4}")
+        else:
+            tape_path = write_vhs_tape(scene, tapes_dir / f"{sid}.tape", term_mp4, dur)
+            if not shutil.which("vhs"):
+                raise RuntimeError("`vhs` not found. Install via `brew install vhs ffmpeg`.")
+            subprocess.run(["vhs", str(tape_path)], cwd=str(ROOT_DIR), check=True)
+            print(f"[{sid}] Recorded live terminal via VHS -> {term_mp4}")
 
-        if not shutil.which("vhs"):
-            raise RuntimeError("`vhs` not found. Install via `brew install vhs ffmpeg`.")
-        subprocess.run(["vhs", str(tape_path)], cwd=str(ROOT_DIR), check=True)
-        print(f"[{sid}] Recorded live terminal via VHS -> {term_mp4}")
-
-        comp_mp4 = composite_scene(term_mp4, slide_png, audio_mp3, comp_dir / f"{sid}.mp4", dur)
+        comp_mp4 = comp_dir / f"{sid}.mp4"
+        if not (args.export_only and comp_mp4.exists()):
+            composite_scene(term_mp4, slide_png, audio_mp3, comp_mp4, dur)
         scene_videos.append(comp_mp4)
         if scene.get("include_in_shorts"):
             shorts_specs.append((term_mp4, slide_png, audio_mp3, dur))

@@ -12,11 +12,13 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
 DRY_RUN=false
+EXPORT_ONLY=false
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=true ;;
+    --export-only) EXPORT_ONLY=true ;;
     -h|--help)
-      echo "Usage: $0 [--dry-run]"
+      echo "Usage: $0 [--dry-run] [--export-only]"
       exit 0
       ;;
     *)
@@ -29,6 +31,15 @@ done
 if [ -f ".venv/bin/activate" ]; then
   # shellcheck disable=SC1091
   source .venv/bin/activate
+fi
+
+if [ "$EXPORT_ONLY" = true ]; then
+  echo "==> [Export Only] Re-compositing cached audio, slides & VHS terminal clips..."
+  python3 playbook/stage2_render_video.py --export-only
+  echo ""
+  echo "Playbook complete! Exports ready:"
+  ls -lh playbook/exports/*.mp4
+  exit 0
 fi
 
 echo "==> [Check] Verifying ffmpeg, ffprobe, vhs, and Ollama..."

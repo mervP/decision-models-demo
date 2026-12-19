@@ -74,3 +74,11 @@ def test_synthesize_elevenlabs_writes_mp3_bytes(tmp_path):
     req = mock_open.call_args.args[0]
     assert req.headers["Xi-api-key"] == "test-key"
     assert "/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb" in req.full_url
+
+
+def test_build_shorts_filter_complex_dimensions():
+    fc = s2.build_shorts_filter_complex(1.25)
+    assert "scale=1080:900:force_original_aspect_ratio=decrease" in fc
+    assert "pad=1080:900:" in fc
+    assert "scale=1080:1020:" in fc
+    assert "stop_duration=1.25" in fc
