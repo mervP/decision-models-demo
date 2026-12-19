@@ -68,6 +68,29 @@ pytest -m live
 
 ---
 
+## Automated End-to-End Video Playbook (ElevenLabs + Live Terminal + Architecture Slides)
+
+Want to reproduce the entire **engineering & architecture demo video** end-to-end (Stage 1: Research -> `episode_manifest.json` + Script Pack; Stage 2: ElevenLabs TTS + Pillow Architecture Diagrams + Charmbracelet `vhs` live Ollama terminal + FFmpeg `16:9` & `9:16` MP4 export)?
+
+```bash
+# Install VHS & FFmpeg (macOS)
+brew install vhs ffmpeg
+
+# Export your ElevenLabs API key
+export ELEVENLABS_API_KEY="your_elevenlabs_api_key"
+
+# Run Stage 1 + Stage 2 end-to-end
+./playbook/run_playbook.sh
+```
+
+Outputs are written to:
+- `playbook/exports/youtube_16x9.mp4` (`1920×1080` split-screen: Live Terminal + Architecture Slide)
+- `playbook/exports/shorts_reels_9x16.mp4` (`1080×1920` vertical cut)
+
+See [`playbook/PLAYBOOK.md`](playbook/PLAYBOOK.md) for the Stage 1 manifest schema to reuse this pipeline for future episodes.
+
+---
+
 ## Optional: Compare Against Cloud `gemini-decision-2`
 
 If you also want to test Google's multimodal **`gemini-decision-2`** (`256K` context, native PDFs/audio/video):
