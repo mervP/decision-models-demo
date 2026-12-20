@@ -4,6 +4,8 @@ Run **NVIDIA Nemotron 3.5 Decision 8B** (`nemotron-3.5-decision`) **100% locally
 
 Built as the companion code repository for **Fourth Wall — Episode 1: *Zero Tokens Given!***
 
+- **Watch the Demo (YouTube Shorts):** https://youtube.com/shorts/23q7m4TF_8g
+
 ---
 
 ## What This Demo Shows
