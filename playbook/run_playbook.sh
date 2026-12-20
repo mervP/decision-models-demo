@@ -6,6 +6,7 @@ set -euo pipefail
 #   export ELEVENLABS_API_KEY="your_key"
 #   ./playbook/run_playbook.sh             # Full build with ElevenLabs voiceover
 #   ./playbook/run_playbook.sh --dry-run   # Free local build using macOS `say` (or silent on Linux)
+#   ./playbook/run_playbook.sh --refresh-scenes scene_01  # Re-render only specific scene(s) & re-export
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -13,16 +14,26 @@ cd "$ROOT_DIR"
 
 DRY_RUN=false
 EXPORT_ONLY=false
-for arg in "$@"; do
-  case "$arg" in
-    --dry-run) DRY_RUN=true ;;
-    --export-only) EXPORT_ONLY=true ;;
+STAGE2_ARGS=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY_RUN=true; shift ;;
+    --export-only) EXPORT_ONLY=true; shift ;;
+    --force-tts) STAGE2_ARGS+=("$1"); shift ;;
+    --refresh-scenes)
+      STAGE2_ARGS+=("$1")
+      shift
+      while [ "$#" -gt 0 ] && [[ "$1" != --* ]]; do
+        STAGE2_ARGS+=("$1")
+        shift
+      done
+      ;;
     -h|--help)
-      echo "Usage: $0 [--dry-run] [--export-only]"
+      echo "Usage: $0 [--dry-run] [--export-only] [--force-tts] [--refresh-scenes scene_01 ...]"
       exit 0
       ;;
     *)
-      echo "Unknown flag: $arg" >&2
+      echo "Unknown flag: $1" >&2
       exit 1
       ;;
   esac
@@ -76,7 +87,7 @@ elif [ -z "${ELEVENLABS_API_KEY:-}" ]; then
 fi
 
 echo "==> [Stage 2] Synthesizing voiceover ($TTS_MODE), rendering slides + live VHS terminal + exporting MP4s..."
-python3 playbook/stage2_render_video.py --tts "$TTS_MODE"
+python3 playbook/stage2_render_video.py --tts "$TTS_MODE" ${STAGE2_ARGS[@]+"${STAGE2_ARGS[@]}"}
 
 echo ""
 echo "Playbook complete! Exports ready:"

@@ -68,4 +68,10 @@ Every episode is defined by a single JSON contract (`playbook/episode_manifest.j
 
 # Fast free dry-run (uses macOS `say` or silent timing, skips ElevenLabs credits)
 ./playbook/run_playbook.sh --dry-run
+
+# Re-render a single scene (e.g., refresh scene_01 TTS + VHS) while keeping other scenes cached
+./playbook/run_playbook.sh --refresh-scenes scene_01
+
+# Re-export final 16:9 and 9:16 MP4s from cached audio & VHS clips only
+./playbook/run_playbook.sh --export-only
 ```

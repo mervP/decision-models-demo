@@ -454,6 +454,32 @@ def export_vertical_shorts(scene_specs: list[tuple[Path, Path, Path, float]], ou
     return concat_av_segments(shorts_segments, out_mp4)
 
 
+def _audio_meta_path(audio_mp3: Path) -> Path:
+    return audio_mp3.with_suffix(".mp3.meta.json")
+
+
+def _expected_audio_meta(tts_mode: str, payload: dict[str, Any], voice_override: str | None) -> dict[str, str]:
+    voice_id = (voice_override or payload["voice_id"]) if tts_mode == "elevenlabs" else tts_mode
+    model_id = payload.get("model_id", "") if tts_mode == "elevenlabs" else tts_mode
+    return {
+        "tts": tts_mode,
+        "voice_id": str(voice_id),
+        "model_id": str(model_id),
+        "text": str(payload["body"]["text"]),
+    }
+
+
+def _cached_audio_mismatches(audio_mp3: Path, expected_meta: dict[str, str]) -> bool:
+    meta_path = _audio_meta_path(audio_mp3)
+    if not meta_path.exists():
+        return False
+    try:
+        saved = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return True
+    return saved != expected_meta
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Stage 2: Render ElevenLabs audio, slides, VHS terminal & final MP4s.")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
@@ -461,6 +487,12 @@ def main() -> int:
     parser.add_argument("--export-dir", type=Path, default=DEFAULT_EXPORTS)
     parser.add_argument("--tts", choices=["elevenlabs", "say", "silent"], default="elevenlabs")
     parser.add_argument("--force-tts", action="store_true", help="Re-generate audio even if cached MP3 exists.")
+    parser.add_argument(
+        "--refresh-scenes",
+        nargs="+",
+        default=[],
+        help="Re-synthesize TTS, VHS terminal, and composite only for these scene IDs (reusing cached assets for others).",
+    )
     parser.add_argument("--slides-only", action="store_true", help="Only render architecture slide PNGs and VHS tapes.")
     parser.add_argument(
         "--export-only",
@@ -476,6 +508,12 @@ def main() -> int:
 
         generate_pack(manifest, PLAYBOOK_DIR / "generated")
     payloads = {p["scene_id"]: p for p in json.loads(payloads_path.read_text(encoding="utf-8"))}
+
+    refresh_set = {item.strip() for raw in args.refresh_scenes for item in raw.split(",") if item.strip()}
+    known_ids = {s["id"] for s in manifest["scenes"]}
+    unknown_ids = sorted(refresh_set - known_ids)
+    if unknown_ids:
+        raise ValueError(f"Unknown scene ID(s) in --refresh-scenes: {unknown_ids}. Valid IDs: {sorted(known_ids)}")
 
     api_key = os.environ.get("ELEVENLABS_API_KEY", "")
     voice_override = os.environ.get("ELEVENLABS_VOICE_ID")
@@ -493,6 +531,7 @@ def main() -> int:
 
     for scene in manifest["scenes"]:
         sid = scene["id"]
+        reuse_scene = args.export_only or (bool(refresh_set) and sid not in refresh_set)
         slide_png = render_architecture_slide(scene, slides_dir / f"{sid}.png")
         print(f"[{sid}] Rendered architecture slide -> {slide_png}")
 
@@ -502,7 +541,14 @@ def main() -> int:
             continue
 
         audio_mp3 = audio_dir / f"{sid}.mp3"
-        if not args.export_only and (args.force_tts or not audio_mp3.exists()):
+        expected_meta = _expected_audio_meta(args.tts, payloads[sid], voice_override)
+        needs_tts = (not reuse_scene) and (
+            sid in refresh_set
+            or args.force_tts
+            or not audio_mp3.exists()
+            or _cached_audio_mismatches(audio_mp3, expected_meta)
+        )
+        if needs_tts:
             if args.tts == "elevenlabs":
                 synthesize_elevenlabs(payloads[sid], audio_mp3, api_key=api_key, voice_override=voice_override)
             elif args.tts == "say":
@@ -510,17 +556,18 @@ def main() -> int:
             else:
                 est_dur = max(6.0, len(scene["voiceover"].split()) / 2.5)
                 synthesize_silent_mp3(est_dur, audio_mp3)
+            _audio_meta_path(audio_mp3).write_text(json.dumps(expected_meta, indent=2), encoding="utf-8")
             print(f"[{sid}] Synthesized audio ({args.tts}) -> {audio_mp3}")
         else:
             if not audio_mp3.exists():
-                raise RuntimeError(f"Missing cached audio {audio_mp3} for --export-only.")
+                raise RuntimeError(f"Missing cached audio {audio_mp3}; run without --export-only / --refresh-scenes first.")
             print(f"[{sid}] Using cached audio -> {audio_mp3}")
 
         dur = probe_duration(audio_mp3)
         term_mp4 = term_dir / f"{sid}.mp4"
-        if args.export_only:
+        if reuse_scene:
             if not term_mp4.exists():
-                raise RuntimeError(f"Missing cached terminal recording {term_mp4} for --export-only.")
+                raise RuntimeError(f"Missing cached terminal recording {term_mp4}; run full render first.")
             print(f"[{sid}] Using cached terminal clip -> {term_mp4}")
         else:
             tape_path = write_vhs_tape(scene, tapes_dir / f"{sid}.tape", term_mp4, dur)
@@ -530,7 +577,7 @@ def main() -> int:
             print(f"[{sid}] Recorded live terminal via VHS -> {term_mp4}")
 
         comp_mp4 = comp_dir / f"{sid}.mp4"
-        if not (args.export_only and comp_mp4.exists()):
+        if not (reuse_scene and comp_mp4.exists()):
             composite_scene(term_mp4, slide_png, audio_mp3, comp_mp4, dur)
         scene_segments.append((comp_mp4, audio_mp3))
         if scene.get("include_in_shorts"):
